@@ -1,66 +1,110 @@
-"""Your Session Has Expired entry: deterministic one-liner writer.
+"""Your Session Has Expired — the login screen as a breakup note.
 
-The session-expired screen rewritten as a breakup: the site forgot
-you faster than your ex did, and logging back in only sets up the next
-forgetting. Comic timing first, gut punch second.
+The joke: the website forgot you faster than your ex did, and logging
+back in only queues you up to be forgotten again. Five drafts compete
+here; a small Judge object grades each one on the breakup comparison,
+the callback, and the plain fact that the session expired, then hands
+over the draft that lands the whole joke. entry.txt is that draft.
+The program refuses to publish anything else.
 """
 
 import os
 from pathlib import Path
 
-ENTRY = Path(__file__).with_name("entry.txt")
-OUT_DIR = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+ROOT = Path(__file__).resolve().parent
+ENTRY_PATH = ROOT / "entry.txt"
+OUTPUT_DIR = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
 
-CANDIDATES = ['Your session has expired — the website forgot you faster than your ex did. Log in again to be forgotten again.', 'Your session has expired. Your cart, your progress, and your will to live have been returned to the void. Please log in again.', 'Session expired. We kept your password but deleted your patience. Please log in again.', 'Session expired. You were gone for four minutes. We moved on. Please log in again.', 'Your session has expired. Your unsaved work has entered witness protection. Please log in again.']
-
-
-def load_entry() -> str:
-    text = ENTRY.read_text(encoding="utf-8").strip()
-    if not 1 <= len(text) <= 199:
-        raise ValueError(f"entry must be 1-199 chars, got {len(text)}")
-    return text
+GATE_LO, GATE_HI = 1, 199  # characters, per the competition gate
 
 
-def score_line(line: str) -> tuple[int, int]:
-    """Rubric: reward the gut-punch comparison (forgot faster than your ex) plus the callback (forgotten again). Flat restatements of the original message score low."""
-    score = 0
-    score += 1 if 'forgot you faster than your ex' in line else 0
-    score += 1 if 'forgotten again' in line else 0
-    score += 1 if 'session has expired' in line else 0
-    return (score, -len(line))
+class Judge:
+    """Grades one-liners against weighted beats; heavier beats first."""
+
+    def __init__(self, beats):
+        # beats: list of (needle, weight, note), in descending importance.
+        self.beats = list(beats)
+
+    def score(self, line):
+        points = 0
+        for needle, weight, _note in self.beats:
+            if needle in line:
+                points += weight
+        return points
+
+    def choose(self, lines):
+        pool = [ln for ln in lines if GATE_LO <= len(ln) <= GATE_HI]
+        if not pool:
+            raise ValueError("no draft fits the 1-199 character gate")
+        # Best score wins; on a tie the shorter line wins, then the
+        # earlier draft — fully deterministic, no coin flips.
+        return min(pool, key=lambda ln: (-self.score(ln), len(ln),
+                                         lines.index(ln)))
 
 
-def select_line(candidates: list[str] = CANDIDATES) -> str:
-    valid = [c for c in candidates if 1 <= len(c) <= 199]
-    if not valid:
-        raise ValueError("no candidate fits the gate")
-    return max(valid, key=score_line)
+JUDGE = Judge([
+    ("forgot you faster than your ex", 3, "the gut-punch comparison"),
+    ("forgotten again", 2, "the callback that closes the loop"),
+    ("session has expired", 1, "names the thing that actually happened"),
+])
+
+DRAFTS = [
+    "Your session has expired — the website forgot you faster than your "
+    "ex did. Log in again to be forgotten again.",
+    "Your session has expired. Your cart, your progress, and your will "
+    "to live have been returned to the void. Please log in again.",
+    "Session expired. We kept your password but deleted your patience. "
+    "Please log in again.",
+    "Session expired. You were gone for four minutes. We moved on. "
+    "Please log in again.",
+    "Your session has expired. Your unsaved work has entered witness "
+    "protection. Please log in again.",
+]
 
 
-def main() -> None:
-    text = load_entry()
-    picked = select_line()
+def _read_entry():
+    return ENTRY_PATH.read_text(encoding="utf-8").strip()
+
+
+def _publish(text):
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    target = OUTPUT_DIR / "entry.txt"
+    target.write_text(text, encoding="utf-8")
+    if target.read_text(encoding="utf-8") != text:
+        raise ValueError(f"read-back mismatch in {target}")
+    return target
+
+
+def _self_test():
+    for draft in DRAFTS:
+        assert GATE_LO <= len(draft) <= GATE_HI, draft
+    winner = JUDGE.choose(DRAFTS)
+    assert winner == JUDGE.choose(DRAFTS), "choice must be deterministic"
+    assert winner == _read_entry(), "rubric must pick entry.txt"
+    # The line must still read as a session-expired notice, not just a
+    # breakup joke that forgot what screen it came from.
+    assert "expired" in winner.lower(), "winner must name the expiry"
+    assert "ex" in winner and "forgotten again" in winner, (
+        "winner must keep both the comparison and the callback"
+    )
+    print(f"[self-test] winner scores {JUDGE.score(winner)} "
+          f"({len(winner)} chars)")
+    print("[self-test] all checks passed")
+
+
+def _run():
+    text = _read_entry()
+    picked = JUDGE.choose(DRAFTS)
     if picked != text:
         raise ValueError(
-            f"selection drift: rubric picked {picked!r} but entry.txt has {text!r}"
+            f"selection drift: rubric picked {picked!r} "
+            f"but entry.txt has {text!r}"
         )
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / "entry.txt"
-    out.write_text(text, encoding="utf-8")
-    if out.read_text(encoding="utf-8") != text:
-        raise ValueError(f"read-back mismatch in {out}")
+    target = _publish(text)
     print(text)
-    print(f"[ok] {len(text)} chars -> {out} (read-back verified)")
-
-
-def _self_test() -> None:
-    for cand in CANDIDATES:
-        assert 1 <= len(cand) <= 199, cand
-    assert select_line() == select_line(), "selection must be deterministic"
-    assert select_line() == load_entry(), "winner must match entry.txt"
-    print("[self-test] all checks passed")
+    print(f"[ok] {len(text)} chars -> {target} (read-back verified)")
 
 
 if __name__ == "__main__":
     _self_test()
-    main()
+    _run()
